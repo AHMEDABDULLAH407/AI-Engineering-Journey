@@ -2,12 +2,15 @@
 
 | Phase | Work | Exit gate |
 | --- | --- | --- |
-| 0. Planning | Review v1 and capture scope, acceptance criteria, API, data model, security, and verification. | The three planning documents agree on behavior and boundaries. |
-| 1. Backend foundation | Define Pydantic schemas and error mapping, configure local loopback and proxy rules, and create migrations for tasks and create request records. | A clean PostgreSQL database migrates successfully and service configuration and constraints are covered by tests. |
-| 2. Task and statistics API | Implement the REST contract, idempotent creation, locking rules, filters, pagination, and aggregates. | Pytest against PostgreSQL verifies the OpenAPI contract, request validation, replay, transactions, and concurrent access. |
-| 3. Web application | Implement responsive task flows, dashboard, theme preferences, accessible states, and retry with the original create key. | Acceptance checks pass at mobile and desktop widths in light and dark mode, including keyboard use and measured contrast. |
-| 4. Hardening and CI | Verify failure handling, local origin controls, accessibility, and database backup/restore. Add a separate GitHub Actions workflow scoped to v2 and its workflow file. | Backend tests, type checking, production build, and local browser smoke checks pass. |
-| 5. Release readiness | Validate a clean local installation and document launch, migration, backup, and restore. | Record verification of R1–R14 before proposing a release. |
+| 0. Planning update | Reconcile Arabic UX, performance, scheduling, data, and local release boundaries against the approved HTTP foundation. | Record the approved local defaults and verify the consistency and testability of the acceptance criteria. |
+| 1A. HTTP foundation | Approved at commit 65cb319 on feature/taskflow-v2. | Preserve the approved health, OpenAPI, local Swagger, request ID, safe diagnostics, and transport controls. |
+| 1B. PostgreSQL foundation | Plan SQLAlchemy models, Alembic migrations, role separation, date/zone constraints, tombstones, reminder configuration, occurrences and claim receipts. This documentation update leaves 1B pending. | Apply migrations to a fresh database and to representative pre-change date-only rows. Verify deadline shapes, initial Asia/Riyadh preference, UTC instant round trips, tombstone and reminder uniqueness constraints, role separation, and loopback binding. |
+| 1C. Foundation verification | Verify migration, backup/restore, storage constraints and HTTP regression coverage. | CI and local evidence show PostgreSQL constraint and transaction tests, backup and restore into a separate database, and all approved Phase 1A HTTP/security regressions pass. Record Windows launcher and PostgreSQL smoke checks plus the Ubuntu CI result. This gate closes Phase 1 only after 1B results are verified. |
+| 2. Local API | Implement task operations, calendar filtering, undo, durable reminders, and statistics with the updated contract. | PostgreSQL and API suites verify deadline/DST behavior, delete/restore races, claim and snooze deduplication, restarts and permissions boundaries. |
+| 3. Arabic web experience | Implement splash, RTL dashboard, settings, task and calendar flows, accessible themes, and foreground reminders. | Arabic/RTL, touch, keyboard, all accents and modes, precedence for reduced motion, and reminder fallback pass browser checks. |
+| 4. Hardening and CI | Verify failure handling, local origin controls, timezone data, browser compatibility, accessibility, performance, and backup/restore. Add a separate v2 GitHub Actions workflow scoped to v2 and its workflow file. | Backend tests, frontend type checks/build, browser matrix and performance report pass or a supported-platform limitation is explicitly approved. |
+| 5. Local release readiness | Validate a clean local installation and document notification, offline, and local-device limits. | Record verification of R1–R22 before proposing local release. |
+| Later study. PWA and multi-device | Prototype installation and optional safe shell caching, then separately evaluate accountless QR device pairing. | Approve each study independently. Cross-device implementation requires approved threat model, topology, pairing, revocation, and conflict-policy tests. |
 
 ## Verification plan
 
@@ -15,7 +18,7 @@
 | --- | --- |
 | R1–R5 data and mutations | Pytest unit tests cover trimming, Unicode, length, priority defaults, strict fields, and absent versus null inputs. FastAPI integration tests against PostgreSQL exercise all mutation and detail responses, duplicate titles, preserved UUIDs, persistence across sessions, and repeated completion. A failed write leaves the prior row intact. Concurrent edits to separate fields preserve both changes. |
 | R6 query contract | Seed PostgreSQL with matching and nonmatching data. Verify combined filters, same-day inclusive bounds, undated rows, mixed case and Arabic titles, literal %, _ and escape characters, invalid range and pagination, stable order for equal creation times, and empty pages with correct totals. |
-| R7 statistics | With a fixed clock test zero counts and pending, completed, and overdue totals. Test today versus yesterday, completed tasks with past due dates, and a configured time-zone boundary where the UTC date differs. |
+| R7 statistics | With a fixed clock test zero counts and pending, completed, and overdue totals. Test today versus yesterday, completed tasks with past due dates, Asia/Riyadh at a midnight boundary where the UTC date differs, and the effect of changing the persisted display zone without changing stored instants. |
 | R8–R10 browser acceptance | At 320 CSS pixels and desktop widths in each theme, measure contrast for normal text (4.5:1), large text (3:1), and required control and state cues (3:1). Check visible and unobscured focus, logical keyboard order, keyboard activation, focus return on dialogs, and task status and errors without color. Verify theme defaults and persistence, dashboard refresh, and loading, empty, and failure states. |
 | R11 validation and errors | With a valid Host, Origin, and create key, test absent priority (medium), null title/priority (422), and absent/null due_date on create and null clearing on PATCH. Test wrong JSON types for all three fields, invalid date format and impossible dates in body and query, a valid leap date, and NUL or invalid Unicode text in title and q before database access. Test unknown and read-only fields, duplicate keys or parameters, empty bodies and objects, non-object/malformed JSON, wrong media type, and nonempty bodies on bodyless writes. Verify default list parameters, strict bounds, and invalid UUIDs. Assert error schema, paths and codes, unchanged storage, and sanitized 500/503 responses. |
 | R12 idempotency | Use PostgreSQL and independent request sessions. Test missing, malformed, and duplicate keys, normalized payload equivalence, two matching concurrent creates (one row and identical 201, body, Location), and concurrent different payloads (one 201, one 409). Verify rollback leaves neither record, replay after a lost response or edit preserves the original snapshot, replay after deletion stays 201 with detail GET 404, and replay at/after expiry is a new create. Exercise cleanup and replay around expiration. In the browser verify retry with the same key and payload after an ambiguous response and same-tab reload, plus cutoff, conflict, and expired-session guidance. |
@@ -24,15 +27,33 @@
 
 Use isolated PostgreSQL test data and deterministic time inputs. Exercise constraints and transactions on PostgreSQL to match local runtime behavior. The separate v2 GitHub Actions workflow should provision a PostgreSQL service on an Ubuntu runner, apply migrations, run Pytest, and type-check and build the frontend. Run a Windows local startup smoke check and keep equivalent local CI commands available without paid infrastructure.
 
-## Risks and decisions to revisit
+## Additional release verification
+
+| Coverage | Verification and evidence |
+| --- | --- |
+| R4–R7, R17 deadline, calendar and undo | Test date-only, undated, and timed fixtures around midnight and the exact instant boundary. Test rejected DST gaps and both selected offsets of an overlap. Verify calendar grouping by recorded date. Test same identity on undo, concurrent restore vs. purge/complete, stale tokens after a second delete, expiry without cleanup, and task visibility across API, calendar, and counters. |
+| R8–R10, R15–R16 Arabic UX | Review every interactive state and stable error-code mapping. Run keyboard, focus, screen reader, RTL mixed-content, touch, contrast, and reduced-motion checks for all presets in both resolved modes. Use a mocked readiness signal to verify no progress indicator, no minimum splash duration, and Arabic startup recovery. |
+| R18–R19 reminders | Use a controllable clock and separate DB sessions for all relative offsets, explicit schedules, DST transitions, claim retry, multi-tab races, cancellation vs. claim, repeated snooze, restart, missed policy at the grace boundary, and expired tombstones. Simulate lost claim responses. Test allowed, denied, unsupported, muted, user activation, tab suspension, and browser closure. Record actual platform capabilities. |
+| R20 and R22 platform and locality | Run layout and browser behavior on current stable Chrome/Edge on Windows, Safari and Chrome on macOS, Firefox/Chromium on Linux, Chrome on Android and Safari on iOS using supported test hosts. Record exact browser/OS versions and whether each target can run the same-device backend. Exercise mobile UI against an isolated QA origin where necessary, with synthetic data and no exposure of the actual local user server. Check Android/iOS on physical devices before claiming support. Verify WAN-disabled local operation, unavailable-API recovery, and no remote requests for assets. |
+| R21 performance | Follow [Performance Requirements](PERFORMANCE_REQUIREMENTS.md) and record all runs, fixture sizes, versions, traces, transfers, and pass/fail status. LAZY routing, idle scheduling, and UX targets need measured evidence. |
+| Phase 1A regressions | Re-run real Uvicorn tests for Host, Origin, forwarded headers, cross-origin preflight, server-issued Request IDs, concurrent log correlation, diagnostics before and after response start, sanitized lifespan errors, and local Swagger integrity. Verify proxy rules through the future frontend proxy as well as direct access. |
+
+## Approved defaults and later decisions
+
+- Approved for the local release: Purple default, Cairo conditional on performance, changeable Asia/Riyadh display zone, and UTC persistence for instants.
+- Approved for the local release: a 30-second undo window, one optional reminder per task, a 15-second foreground poll, and ten minutes each for snooze and the missed-reminder grace period. Preserve privacy with generic OS notification copy and avoid duplicate delivery after ambiguous claim responses.
+- Obtain separate approval before implementing PWA installation or accountless paired-device access. Deployment beyond same-device loopback and any delivery while the browser is closed require separate design approval and platform evidence.
+- Confirm the reference performance lab profile before the release measurement run. This does not block adoption of the planning documents.
+
+## Risks and decisions
 
 | Risk | Planned response |
 | --- | --- |
 | PostgreSQL configuration and permissions can delay first launch, particularly on Windows. | Verify setup on Windows and Ubuntu early. Document ports, configuration, role setup, and migration errors. |
-| Calendar dates and server timestamps can produce inconsistent overdue counts. | Keep due dates date-only, publish the application zone, and test midnight and daylight-saving boundaries. |
+| Calendar dates and server timestamps can produce inconsistent overdue counts. | Keep date-only tasks as calendar values, store timed instants in UTC with original scheduling metadata, and test midnight, DST and display-zone changes. |
 | Multiple tabs or a lost response can leave stale state. | Use locked row updates and a 24-hour server replay window. Recheck current state after ambiguous outcomes. Clock changes, delayed arrivals, and lost tab state can limit safe retry. |
 | Idempotency snapshots contain historical task data. | Scope them to the local database, expire them after 24 hours, and use bounded cleanup and protected backups. |
 | v1 users may expect existing JSON tasks to appear automatically. | Document the fresh-start behavior and retain v1 as the way to access existing data until an import is designed. |
 | A network binding or proxy change can widen the local trust boundary. | Test startup bindings and origin enforcement before release and revisit the architecture before enabling remote access. |
 
-The next implementation milestone is Phase 1, starting with the backend skeleton, the initial PostgreSQL migration, and tests for validation and persistence.
+The local-release defaults are approved. Platform capability, performance measurements, and implementation remain to be verified. Phase 1B stays pending until separately authorized. No integration, database, or frontend work starts in this planning update.
