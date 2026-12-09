@@ -1,0 +1,7 @@
+# Preserve the exact upstream bytes covered by the Swagger UI SHA-256 manifest.
+/app/static/swagger-ui/LICENSE -text
+/app/static/swagger-ui/NOTICE -text
+/app/static/swagger-ui/favicon-32x32.png -text
+/app/static/swagger-ui/swagger-ui-bundle.js -text
+/app/static/swagger-ui/swagger-ui-bundle.js.LICENSE.txt -text
+/app/static/swagger-ui/swagger-ui.css -text
