@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+/tasks.json
+/tasks.json.lock
+/.tasks.json.*.tmp
