@@ -11,6 +11,14 @@ class TaskManagerTests(TestCase):
     def test_new_manager_is_empty(self) -> None:
         self.assertEqual(self.manager.list_tasks(), ())
 
+    def test_initial_tasks_keep_order_and_duplicate_ids_are_rejected(self) -> None:
+        first = self.manager.add_task("Learn Python")
+        second = self.manager.add_task("Build AI Project")
+
+        self.assertEqual(TaskManager((second, first)).list_tasks(), (second, first))
+        with self.assertRaisesRegex(ValueError, "Duplicate task ID"):
+            TaskManager((first, second, first))
+
     def test_add_task_returns_pending_task_available_by_id(self) -> None:
         task = self.manager.add_task("  Learn Python  ")
 

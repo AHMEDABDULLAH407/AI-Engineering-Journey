@@ -5,6 +5,14 @@ from task import Task
 
 
 class TaskTests(TestCase):
+    def test_restore_preserves_saved_identity_and_completion(self) -> None:
+        original = Task("Learn Python")
+        restored = Task.restore(task_id=original.id, title=original.title, completed=True)
+
+        self.assertEqual(restored.id, original.id)
+        self.assertEqual(restored.title, original.title)
+        self.assertTrue(restored.completed)
+
     def test_new_task_is_pending(self) -> None:
         task = Task("Learn Python")
 

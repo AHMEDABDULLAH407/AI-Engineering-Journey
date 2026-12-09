@@ -1,3 +1,4 @@
+from collections.abc import Iterable
 from uuid import UUID
 
 from task import Task
@@ -10,9 +11,13 @@ class TaskManager:
     still in the collection updates the state observed by this manager.
     """
 
-    def __init__(self) -> None:
-        """Initialize an empty task collection."""
+    def __init__(self, tasks: Iterable[Task] = ()) -> None:
+        """Index initial tasks in order. Raise ValueError for duplicate IDs."""
         self._tasks: dict[UUID, Task] = {}
+        for task in tasks:
+            if task.id in self._tasks:
+                raise ValueError(f"Duplicate task ID: {task.id}.")
+            self._tasks[task.id] = task
 
     def add_task(self, title: str) -> Task:
         """Create and return the live task stored in the collection.

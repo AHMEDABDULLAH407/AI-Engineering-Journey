@@ -1,30 +1,70 @@
 import argparse
 import sys
 from collections.abc import Sequence
+from pathlib import Path
+from typing import TextIO
 from unicodedata import category
 from uuid import UUID
 
+from storage import DEFAULT_DATA_PATH, JsonTaskStorage, StorageError
 from task import Task
 from task_manager import TaskManager
 
 
+SAVED_OUTPUT_ERROR = 3
+BIDI_CONTROLS = frozenset(
+    "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
+)
+
+
+class OutputError(Exception):
+    def __init__(self, error: Exception, *, saved: bool) -> None:
+        super().__init__(str(error))
+        self.saved = saved
+
+
 def escape_terminal_controls(text: str) -> str:
-    """Render control characters and line separators as visible escapes."""
+    """Render terminal controls, line separators, and bidi controls visibly."""
     return "".join(
-        repr(char)[1:-1] if category(char) in {"Cc", "Zl", "Zp"} else char
+        repr(char)[1:-1]
+        if char in BIDI_CONTROLS or category(char) in {"Cc", "Zl", "Zp"}
+        else char
         for char in text
     )
+
+
+def write_output(text: str, stream: TextIO | None, *, saved: bool = False) -> None:
+    try:
+        if stream is None:
+            raise OSError("Output stream is unavailable.")
+        encoding = stream.encoding
+        if encoding:
+            text = text.encode(encoding, "backslashreplace").decode(encoding)
+        stream.write(text)
+        stream.flush()
+    except (OSError, ValueError) as error:
+        raise OutputError(error, saved=saved) from error
+
+
+def write_error(message: str) -> None:
+    write_output(f"Error: {escape_terminal_controls(message)}\n", sys.stderr)
 
 
 class TerminalArgumentParser(argparse.ArgumentParser):
     def error(self, message: str) -> None:
         super().error(escape_terminal_controls(message))
 
+    def _print_message(self, message: str | None, file: TextIO | None = None) -> None:
+        if message:
+            write_output(message, sys.stderr if file is None else file)
+
 
 def build_parser() -> argparse.ArgumentParser:
     parser = TerminalArgumentParser(
-        description="Manage tasks for the current process.",
-        epilog="Tasks are stored in memory and are lost when the process exits.",
+        description="Manage tasks in a local JSON file.",
+    )
+    parser.add_argument(
+        "--data-file", type=Path, help="Use a different data file (default: tasks.json)."
     )
     commands = parser.add_subparsers(dest="command", required=True)
 
@@ -50,6 +90,21 @@ def main(
     manager: TaskManager | None = None,
 ) -> int:
     """Run one command and return its exit code."""
+    try:
+        return _run_cli(argv, manager)
+    except OutputError as error:
+        message = f"Cannot write command output: {error}"
+        if error.saved:
+            message = f"Changes were saved. {message}"
+        try:
+            write_error(message)
+        except OutputError:
+            # No diagnostic can be delivered if stderr is unavailable.
+            pass
+        return SAVED_OUTPUT_ERROR if error.saved else 1
+
+
+def _run_cli(argv: Sequence[str] | None, manager: TaskManager | None) -> int:
     parser = build_parser()
     try:
         args = parser.parse_args(argv)
@@ -60,38 +115,64 @@ def main(
         parser.print_help()
         return 0
 
-    if manager is None:
-        manager = TaskManager()
+    if manager is not None:
+        if args.data_file is not None:
+            write_error("--data-file cannot be used with an injected manager.")
+            return 2
+        return run_command(args, manager)
 
+    try:
+        storage = JsonTaskStorage(args.data_file or DEFAULT_DATA_PATH)
+        with storage.locked():
+            return run_command(args, TaskManager(storage.load()), storage)
+    except StorageError as error:
+        write_error(str(error))
+        for note in getattr(error, "__notes__", ()):
+            write_error(note)
+        return 1
+
+
+def run_command(
+    args: argparse.Namespace,
+    manager: TaskManager,
+    storage: JsonTaskStorage | None = None,
+) -> int:
     if args.command == "list":
         tasks = manager.list_tasks()
         if not tasks:
-            print("No tasks found.")
+            write_output("No tasks found.\n", sys.stdout)
         for task in tasks:
-            print(format_task(task))
+            write_output(format_task(task) + "\n", sys.stdout)
         return 0
 
     if args.command == "add":
         try:
             task = manager.add_task(args.title)
         except ValueError as error:
-            print(f"Error: {error}", file=sys.stderr)
+            write_error(str(error))
             return 2
-        print(f"Added: {format_task(task)}")
-        return 0
+        action = "Added"
+    else:
+        try:
+            if args.command == "complete":
+                task = manager.complete_task(args.task_id)
+                action = "Completed"
+            else:
+                task = manager.delete_task(args.task_id)
+                action = "Deleted"
+        except KeyError:
+            write_error(f"task {args.task_id} was not found.")
+            return 1
 
-    try:
-        if args.command == "complete":
-            task = manager.complete_task(args.task_id)
-            print(f"Completed: {format_task(task)}")
-        else:
-            task = manager.delete_task(args.task_id)
-            print(f"Deleted: {format_task(task)}")
-    except KeyError:
-        print(f"Error: task {args.task_id} was not found.", file=sys.stderr)
-        return 1
+    if storage is not None:
+        storage.save(manager.list_tasks())
+    write_output(f"{action}: {format_task(task)}\n", sys.stdout, saved=storage is not None)
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    exit_code = main()
+    # Each write was flushed explicitly. Avoid retrying a failed flush at shutdown.
+    sys.stdout = None
+    sys.stderr = None
+    raise SystemExit(exit_code)
