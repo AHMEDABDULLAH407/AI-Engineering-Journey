@@ -1,6 +1,7 @@
 import argparse
 import sys
 from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TextIO
 from unicodedata import category
@@ -21,6 +22,13 @@ class OutputError(Exception):
     def __init__(self, error: Exception, *, saved: bool) -> None:
         super().__init__(str(error))
         self.saved = saved
+
+
+@dataclass(frozen=True)
+class CommandResult:
+    lines: tuple[str, ...]
+    exit_code: int = 0
+    saved: bool = False
 
 
 def escape_terminal_controls(text: str) -> str:
@@ -119,38 +127,38 @@ def _run_cli(argv: Sequence[str] | None, manager: TaskManager | None) -> int:
         if args.data_file is not None:
             write_error("--data-file cannot be used with an injected manager.")
             return 2
-        return run_command(args, manager)
+        result = run_command(args, manager)
+    else:
+        try:
+            storage = JsonTaskStorage(args.data_file or DEFAULT_DATA_PATH)
+            with storage.locked():
+                result = run_command(args, TaskManager(storage.load()), storage)
+        except StorageError as error:
+            result = CommandResult((str(error), *getattr(error, "__notes__", ())), exit_code=1)
 
-    try:
-        storage = JsonTaskStorage(args.data_file or DEFAULT_DATA_PATH)
-        with storage.locked():
-            return run_command(args, TaskManager(storage.load()), storage)
-    except StorageError as error:
-        write_error(str(error))
-        for note in getattr(error, "__notes__", ()):
-            write_error(note)
-        return 1
+    for line in result.lines:
+        if result.exit_code:
+            write_error(line)
+        else:
+            write_output(line + "\n", sys.stdout, saved=result.saved)
+    return result.exit_code
 
 
 def run_command(
     args: argparse.Namespace,
     manager: TaskManager,
     storage: JsonTaskStorage | None = None,
-) -> int:
+) -> CommandResult:
+    """Prepare the command's output without writing to a stream."""
     if args.command == "list":
-        tasks = manager.list_tasks()
-        if not tasks:
-            write_output("No tasks found.\n", sys.stdout)
-        for task in tasks:
-            write_output(format_task(task) + "\n", sys.stdout)
-        return 0
+        lines = tuple(format_task(task) for task in manager.list_tasks())
+        return CommandResult(lines or ("No tasks found.",))
 
     if args.command == "add":
         try:
             task = manager.add_task(args.title)
         except ValueError as error:
-            write_error(str(error))
-            return 2
+            return CommandResult((str(error),), exit_code=2)
         action = "Added"
     else:
         try:
@@ -161,13 +169,12 @@ def run_command(
                 task = manager.delete_task(args.task_id)
                 action = "Deleted"
         except KeyError:
-            write_error(f"task {args.task_id} was not found.")
-            return 1
+            return CommandResult((f"task {args.task_id} was not found.",), exit_code=1)
 
+    line = f"{action}: {format_task(task)}"
     if storage is not None:
         storage.save(manager.list_tasks())
-    write_output(f"{action}: {format_task(task)}\n", sys.stdout, saved=storage is not None)
-    return 0
+    return CommandResult((line,), saved=storage is not None)
 
 
 if __name__ == "__main__":

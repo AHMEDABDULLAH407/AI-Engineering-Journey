@@ -6,6 +6,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import monotonic, sleep
 from unittest import TestCase
 from unittest.mock import patch
 from uuid import UUID
@@ -62,6 +63,98 @@ class MainTests(TestCase):
         self.assertIn(b"Changes were saved", stderr)
         self.assertNotIn(b"Traceback", stderr)
         self.assertEqual(len(json.loads(self.data_path.read_bytes())["tasks"]), 1)
+
+    def test_paused_list_output_does_not_block_another_process_from_adding(self) -> None:
+        added = self.run_process("add", "Original task")
+        self.assertEqual(added.returncode, 0, added.stderr)
+        ready = self.data_path.parent / "list-writing"
+        script = """
+import sys
+from pathlib import Path
+from unittest.mock import patch
+from main import main
+
+write = sys.stdout.write
+
+def paused_write(text):
+    Path(sys.argv[1]).touch()
+    if sys.stdin.read(1) != "x":
+        raise RuntimeError("Output was not released by the test.")
+    return write(text)
+
+with patch.object(sys.stdout, "write", side_effect=paused_write):
+    raise SystemExit(main(["--data-file", sys.argv[2], "list"]))
+"""
+        with subprocess.Popen(
+            [sys.executable, "-B", "-c", script, str(ready), str(self.data_path)],
+            cwd=PROJECT_DIR,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        ) as listing:
+            try:
+                deadline = monotonic() + 10
+                while not ready.exists() and listing.poll() is None and monotonic() < deadline:
+                    sleep(0.01)
+                self.assertTrue(ready.exists(), "list did not reach the paused output")
+                concurrent = self.run_process("add", "Concurrent task")
+                self.assertEqual(concurrent.returncode, 0, concurrent.stderr)
+                stdout, stderr = listing.communicate(input="x", timeout=10)
+                self.assertEqual((listing.returncode, stderr), (0, ""))
+                self.assertEqual(stdout, added.stdout.removeprefix("Added: "))
+                self.assertIn("Concurrent task | Pending", self.run_process("list").stdout)
+            finally:
+                if listing.poll() is None:
+                    listing.kill()
+                    listing.communicate(timeout=10)
+
+    def test_mutation_outputs_after_releasing_lock_and_committing_change(self) -> None:
+        task_id = ""
+        for command in ("add", "complete", "delete"):
+            with redirect_stdout(StringIO()) as stdout:
+                write = stdout.write
+
+                def verify_commit(text: str) -> int:
+                    observed = self.run_process("list")
+                    self.assertEqual(observed.returncode, 0, observed.stderr)
+                    expected = (
+                        "No tasks found.\n"
+                        if command == "delete"
+                        else text.split(": ", maxsplit=1)[1]
+                    )
+                    self.assertEqual(observed.stdout, expected)
+                    return write(text)
+
+                argument = "Original task" if command == "add" else task_id
+                with patch.object(stdout, "write", side_effect=verify_commit):
+                    code = main(["--data-file", str(self.data_path), command, argument])
+                self.assertEqual(code, 0, command)
+                if command == "add":
+                    task_id = stdout.getvalue().removeprefix("Added: ").split(" | ")[0]
+
+    def test_command_errors_are_written_after_releasing_lock(self) -> None:
+        for args, expected in (
+            (("add", " "), 2),
+            (("complete", str(UUID(int=0))), 1),
+            (("delete", str(UUID(int=0))), 1),
+        ):
+            with self.subTest(args=args), redirect_stderr(StringIO()) as stderr:
+                write = stderr.write
+
+                def verify_unlocked(text: str) -> int:
+                    observed = self.run_process("list")
+                    self.assertEqual(
+                        (observed.returncode, observed.stdout),
+                        (0, "No tasks found.\n"),
+                        observed.stderr,
+                    )
+                    return write(text)
+
+                with patch.object(stderr, "write", side_effect=verify_unlocked):
+                    code = main(["--data-file", str(self.data_path), *args])
+                self.assertEqual(code, expected)
+                self.assertIn("Error:", stderr.getvalue())
 
     def test_broken_output_after_save_reports_committed_change(self) -> None:
         stderr = StringIO()
@@ -158,11 +251,21 @@ class MainTests(TestCase):
         self.assertEqual(added.returncode, 0)
         task_id = added.stdout.removeprefix("Added: ").split(" | ")[0]
         original = self.data_path.read_bytes()
+        expected = added.stdout.removeprefix("Added: ")
+
         for args in (("add", "Another task"), ("complete", task_id), ("delete", task_id)):
             with self.subTest(args=args):
                 stdout, stderr = StringIO(), StringIO()
+                write = stderr.write
+
+                def verify_unlocked(text: str) -> int:
+                    observed = self.run_process("list")
+                    self.assertEqual((observed.returncode, observed.stdout), (0, expected), observed.stderr)
+                    return write(text)
+
                 with (
                     patch("storage.os.replace", side_effect=PermissionError("denied\x1b\n")),
+                    patch.object(stderr, "write", side_effect=verify_unlocked),
                     redirect_stdout(stdout),
                     redirect_stderr(stderr),
                 ):
