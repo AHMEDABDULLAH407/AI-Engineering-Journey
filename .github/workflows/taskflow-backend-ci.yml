@@ -1,4 +1,4 @@
-name: TaskFlow Backend CI
+name: TaskFlow Full Stack CI
 
 on:
   push:
@@ -6,10 +6,12 @@ on:
       - feature/taskflow-v2
     paths:
       - '02-taskflow/backend/**'
+      - '02-taskflow/frontend/**'
       - '.github/workflows/taskflow-backend-ci.yml'
   pull_request:
     paths:
       - '02-taskflow/backend/**'
+      - '02-taskflow/frontend/**'
       - '.github/workflows/taskflow-backend-ci.yml'
   workflow_dispatch:
 
@@ -18,9 +20,9 @@ permissions:
 
 jobs:
   postgres:
-    name: Ubuntu / Python 3.13 / PostgreSQL 19
+    name: Ubuntu / PostgreSQL 19 / Browser integration
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     defaults:
       run:
         working-directory: 02-taskflow/backend
@@ -30,6 +32,7 @@ jobs:
       TASKFLOW_MIGRATION_TARGET: test
       TASKFLOW_API_TARGET: test
       TASKFLOW_RUN_POSTGRES_TESTS: '1'
+      TASKFLOW_REAL_API: '1'
 
     services:
       postgres:
@@ -55,6 +58,10 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
+      - name: Set up Node 24
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.19.0'
 
       - name: Provision isolated test logins and database
         env:
@@ -106,10 +113,41 @@ jobs:
           import xml.etree.ElementTree as ET
 
           tests = list(ET.parse(sys.argv[1]).iter("testcase"))
-          if len(tests) < 84 or any(case.find("skipped") is not None for case in tests):
-              raise SystemExit("TaskFlow CI requires at least 84 executed tests and no skips")
+          if len(tests) < 96 or any(case.find("skipped") is not None for case in tests):
+              raise SystemExit("TaskFlow CI requires at least 96 executed tests and no skips")
           print(f"Verified {len(tests)} executed tests without skips.")
           PY
+
+      - name: Audit locked Python packages in a separate environment
+        run: |
+          python -m venv "$RUNNER_TEMP/taskflow-audit"
+          "$RUNNER_TEMP/taskflow-audit/bin/python" -m pip install pip-audit==2.10.1
+          "$RUNNER_TEMP/taskflow-audit/bin/python" -m pip_audit --strict --no-deps --disable-pip -r requirements.lock
+
+      - name: Install and verify the web build
+        working-directory: 02-taskflow/frontend
+        run: |
+          npm ci
+          npm audit --audit-level=low
+          npm run typecheck
+          npm test
+          npm run build
+          npm exec -- playwright install --with-deps chromium firefox webkit
+
+      - name: Verify production UI and API across browser engines
+        working-directory: 02-taskflow/frontend
+        run: |
+          python -B -m app.server > "$RUNNER_TEMP/taskflow-api.log" 2>&1 &
+          api_pid=$!
+          trap 'kill "$api_pid" 2>/dev/null || true' EXIT
+          for attempt in {1..30}; do
+            if curl -fsS http://127.0.0.1:8000/health >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8000/health >/dev/null
+          for engine in chromium firefox webkit; do
+            TASKFLOW_BROWSER_ENGINE="$engine" npm run test:browser
+          done
 
       - name: Remove disposable connection file
         if: always()

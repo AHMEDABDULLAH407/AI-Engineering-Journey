@@ -207,7 +207,11 @@ test('built UI reaches isolated PostgreSQL through the actual loopback proxy', a
     if (!outgoing.url().startsWith('http://127.0.0.1:5173/')) external.push(outgoing.url());
   });
   const statistics = page.waitForResponse('**/api/v1/stats');
-  await page.goto('/');
+  const document = await page.goto('/');
+  expect(document?.headers()['content-security-policy']).toContain("script-src 'self'");
+  expect(document?.headers()['x-content-type-options']).toBe('nosniff');
+  expect(document?.headers()['x-frame-options']).toBe('DENY');
+  expect(document?.headers()['content-encoding']).toBe('gzip');
   expect((await statistics).status()).toBe(200);
   await expect(page.getByRole('heading', { name: 'لوحة التحكم' })).toBeVisible();
   const accepted = await page.evaluate(async () => {
@@ -226,6 +230,13 @@ test('built UI reaches isolated PostgreSQL through the actual loopback proxy', a
   expect(foreignOrigin.headers()['access-control-allow-origin']).toBeUndefined();
   const foreignHost = await request.get('/api/v1/stats', { headers: { Host: 'invalid.test' } });
   expect(foreignHost.status()).toBe(400);
+  const invalidOrigin = await request.post('/api/v1/tasks', { data: {} });
+  expect(invalidOrigin.status()).toBe(403);
+  const preflight = await request.fetch('/api/v1/tasks', { method: 'OPTIONS', headers: {
+    Origin: 'http://127.0.0.1:9999', 'Access-Control-Request-Method': 'POST',
+  } });
+  expect(preflight.headers()['access-control-allow-origin']).toBeUndefined();
+  expect((await request.get('/package-lock.json')).status()).toBe(404);
   async function rawStatus(rawHeaders: string) {
     return new Promise<string>((resolve, reject) => {
       const socket = connect(5173, '127.0.0.1', () => {
