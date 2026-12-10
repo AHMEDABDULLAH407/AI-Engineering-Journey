@@ -43,7 +43,12 @@ async def test_openapi_and_swagger(client):
     schema = response.json()
     assert schema["info"]["title"] == "TaskFlow API"
     assert schema["info"]["version"] == "2.0.0"
-    assert set(schema["paths"]) == {"/health"}
+    assert set(schema["paths"]) == {
+        "/health", "/api/v1/tasks", "/api/v1/tasks/{task_id}",
+        "/api/v1/tasks/{task_id}/completion", "/api/v1/tasks/{task_id}/restoration",
+        "/api/v1/stats", "/api/v1/preferences", "/api/v1/reminders",
+        "/api/v1/reminders/claim", "/api/v1/reminders/{occurrence_id}/snooze",
+    }
     responses = schema["paths"]["/health"]["get"]["responses"]
     assert responses["200"]["content"]["application/json"]["schema"]["$ref"].endswith(
         "/HealthResponse"
@@ -71,7 +76,7 @@ async def test_factory_creates_isolated_apps():
         assert (await custom_client.get("http://127.0.0.1:9000/health")).status_code == 200
 
 
-@pytest.mark.parametrize("path", ["/unknown", "/api/v1/tasks"])
+@pytest.mark.parametrize("path", ["/unknown", "/api/v1/unknown"])
 async def test_unknown_route_uses_standard_error(client, path):
     response = await client.get(path)
     assert response.status_code == 404

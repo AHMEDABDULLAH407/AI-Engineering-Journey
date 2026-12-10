@@ -84,7 +84,7 @@ class LocalHTTPMiddleware:
             if failure:
                 code = failure
             elif status_sent is not None and status_sent >= 400:
-                code = ERRORS.get(status_sent, ("http_error", ""))[0]
+                code = scope.get("taskflow_error_code") or ERRORS.get(status_sent, ("http_error", ""))[0]
             else:
                 code = "-"
             failed = failure is not None or (status_sent is not None and status_sent >= 500)

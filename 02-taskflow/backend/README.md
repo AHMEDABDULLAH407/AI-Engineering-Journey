@@ -120,6 +120,7 @@ $env:TASKFLOW_MIGRATION_TARGET = 'test'
 .\.venv\Scripts\python.exe -m alembic current
 .\.venv\Scripts\python.exe -m alembic check
 $env:TASKFLOW_RUN_POSTGRES_TESTS = '1'
+$env:TASKFLOW_API_TARGET = 'test'
 .\.venv\Scripts\python.exe -m pytest
 .\.venv\Scripts\python.exe -m pip check
 ```
@@ -177,5 +178,21 @@ is administered separately and is outside these application diagnostics.
 
 A 30-second tombstone, reminder generation and snooze uniqueness, claim
 receipts, settings, and create-request idempotency records are persisted.
-REST handlers, scheduling/delivery and Phase 1C verification are separate
-work.
+
+## Local REST API
+
+Open the locally hosted Swagger UI at http://127.0.0.1:8000/docs or read
+`/openapi.json`. The `/api/v1` routes cover tasks, statistics, display-zone
+preferences, and foreground reminder polling and snoozing. Start the API
+with the existing local launcher after provisioning its runtime role and
+applying the migrations as the migration role. The API selects the local
+database by default. Set `TASKFLOW_API_TARGET=test` in test processes to
+select the dedicated test database and runtime role.
+
+Supply a fresh UUIDv4 `Idempotency-Key` for each create operation and reuse
+it for retries of that operation within 24 hours. To undo deletion, save
+the returned deletion ID and send it before the server's 30-second deadline.
+Use one fresh UUIDv4 claim ID per reminder poll and reuse it for retries.
+An accepted claim counts as a delivery attempt even if its response is
+lost. Browser notification delivery and storage of theme, accent, and
+sound preferences belong to the frontend.

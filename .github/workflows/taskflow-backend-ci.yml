@@ -28,6 +28,7 @@ jobs:
       TASKFLOW_DB_HOST: '127.0.0.1'
       TASKFLOW_DB_PORT: '15432'
       TASKFLOW_MIGRATION_TARGET: test
+      TASKFLOW_API_TARGET: test
       TASKFLOW_RUN_POSTGRES_TESTS: '1'
 
     services:
