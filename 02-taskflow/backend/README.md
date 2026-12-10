@@ -1,4 +1,4 @@
-# TaskFlow API — Phase 1A
+# TaskFlow API
 
 Use CPython 3.13 on Windows or Linux. The commands assume the backend directory
 is the current directory. Substitute the full path to Python 3.13 if the
@@ -77,5 +77,105 @@ no authentication.
 
 Swagger UI assets are local. See [source and update instructions](app/static/swagger-ui/SOURCE.md).
 
-Phase 1A covers HTTP. Phase 1B covers PostgreSQL, SQLAlchemy, and Alembic.
-Phase 1C covers integration testing and the original Phase 1 verification gate.
+Phase 1A covers HTTP. Phase 1C remains the separate overall Phase 1 verification gate.
+
+
+## PostgreSQL database foundation
+
+Use PostgreSQL 19 on numeric loopback. The foundation was verified on Windows
+with PostgreSQL 19.0 and Python 3.13. Keep production and disposable testing
+separate. Health and Swagger remain available without a database connection.
+
+| Target | Database | Migration login | Runtime login |
+| --- | --- | --- | --- |
+| local | taskflow | taskflow_migrator | taskflow_app |
+| test | taskflow_test | taskflow_test_migrator | taskflow_test_app |
+
+The database administrator provisions the databases with their dedicated
+migration logins as owners. Revoke CONNECT and TEMP from PUBLIC on both
+databases, grant the respective runtime login CONNECT only, and keep runtime
+logins without CREATE privileges or role memberships granting DDL. The
+migrations grant runtime access to TaskFlow tables only, including read and
+display-zone update for the singleton preferences. Alembic metadata remains
+accessible only to the migration role. PostgreSQL should listen only on
+loopback. Use password authentication for the four roles.
+
+### Connection settings
+
+Application settings use TASKFLOW_DB_HOST (127.0.0.1 by default, or ::1) and
+TASKFLOW_DB_PORT (5432 by default). Set TASKFLOW_MIGRATION_TARGET to test
+explicitly before test migrations. This repository's Phase 1B verification
+uses the disposable test database only. For a separately authorized local
+deployment, select local explicitly. The migration runner verifies the
+connected database and role before any DDL.
+
+On Windows, add the installed PostgreSQL bin directory to the current shell
+PATH and select the Python Psycopg implementation, which loads that libpq:
+
+```powershell
+$env:Path = "$env:ProgramFiles\PostgreSQL\19\bin;$env:Path"
+$env:PSYCOPG_IMPL = 'python'
+$env:TASKFLOW_MIGRATION_TARGET = 'test'
+.\.venv\Scripts\python.exe -m alembic upgrade head
+.\.venv\Scripts\python.exe -m alembic current
+.\.venv\Scripts\python.exe -m alembic check
+$env:TASKFLOW_RUN_POSTGRES_TESTS = '1'
+.\.venv\Scripts\python.exe -m pytest
+.\.venv\Scripts\python.exe -m pip check
+```
+
+On Linux use the same environment flags with `.venv/bin/python` and the
+locked binary Psycopg distribution. On both platforms run Alembic from the
+backend checkout. The optional PostgreSQL tests require a migrated, dedicated
+test database and use synthetic rows. Without the opt-in flag, pytest runs
+the HTTP suite and skips the database suite. Keep the test flag off in other
+environments. The migration chain supports a base date-only schema, scheduling,
+and database time validation. The lifecycle test exercises transactional DDL
+and rolls it back on the dedicated test database. It requires its business
+tables to be empty. Downgrade locks affected tables before changing the schema.
+It refuses to proceed if the target revision cannot preserve existing data,
+including deletion and restore state, timed fields, reminder data, and a
+changed display-zone preference. Dropping the base schema requires empty task
+and idempotency tables. Run downgrade testing only on the disposable database.
+
+Libpq uses the default password file (Windows
+`%APPDATA%\postgresql\pgpass.conf`, Linux `~/.pgpass`) or a private file
+specified by PGPASSFILE. Match exact host, port, database and login. Keep it
+outside this repository and restrict reading to the account launching the
+process and essential OS administrators (mode 0600 on Linux). Use no
+passwords in URLs, .env.example, command-line arguments or logs. The
+environment file example documents non-secret options. The application
+does not automatically read .env files. Set the connection parameters in the
+shell or via your local process launcher.
+
+If Psycopg cannot load libpq on Windows, check the PostgreSQL bin directory
+and ensure its architecture matches Python. If a connection fails, check the
+loopback listener, password-file path and permissions, and the matching
+account and database. If the migration role receives a permission error,
+check database ownership and CREATE privilege on the intended schema.
+Avoid printing credentials or raw connection configuration.
+
+The schema stores calendar dates as DATE and session instants as TIMESTAMPTZ
+in UTC. Asia/Riyadh is the initial display zone. Python zoneinfo and pinned
+tzdata handle IANA wall-time resolution, including ambiguous and nonexistent
+times. Values whose UTC instants exceed the Python datetime range are
+rejected explicitly. PostgreSQL triggers validate IANA names and round-trip
+changed wall times to the submitted UTC instant. They accept either matching
+instant within a DST overlap and reject nonexistent times. The database
+uses its installed time-zone rules as the final write check. Python normally
+uses OS zone data and falls back to the pinned tzdata package. If the two
+sources disagree, the write fails rather than silently shifting the instant.
+Unchanged timed values are not revalidated by updates to other fields, and
+a time-zone package upgrade does not rewrite stored instants. The integrity
+migration validates existing values before installing the triggers.
+
+Transaction failures roll back and produce a sanitized DatabaseOperationError.
+Report its message without traceback at command or logging boundaries. Alembic
+reports a safe operation, SQLSTATE and allowlisted constraint when known.
+Do not log raw driver exceptions or values. PostgreSQL server-side logging
+is administered separately and is outside these application diagnostics.
+
+A 30-second tombstone, reminder generation and snooze uniqueness, claim
+receipts, settings, and create-request idempotency records are persisted.
+REST handlers, scheduling/delivery and Phase 1C verification are separate
+work.

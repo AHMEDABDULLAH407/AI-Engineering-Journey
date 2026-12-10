@@ -10,6 +10,11 @@ dependencies = [
     "fastapi==0.166.0",
     "pydantic==2.14.4",
     "uvicorn==0.56.0",
+    "SQLAlchemy==2.0.59",
+    "alembic==1.20.1",
+    "psycopg==3.3.10; sys_platform == 'win32'",
+    "psycopg[binary]==3.3.10; sys_platform != 'win32'",
+    "tzdata==2026.6",
 ]
 
 [project.optional-dependencies]
@@ -24,6 +29,7 @@ include = ["app", "app.*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["postgresql: integration test against the dedicated TaskFlow test database"]
 
 [tool.setuptools.package-data]
 app = ["static/swagger-ui/*"]
