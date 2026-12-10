@@ -1,7 +1,9 @@
 import { useEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
 
-export function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+export function Dialog({ title, onClose, children, restoreFocus }: {
+  title: string; onClose: () => void; children: ReactNode; restoreFocus?: () => HTMLElement | null;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const previous = document.activeElement;
@@ -10,7 +12,9 @@ export function Dialog({ title, onClose, children }: { title: string; onClose: (
     element?.querySelector<HTMLElement>('[data-initial-focus]')?.focus();
     return () => {
       element?.close();
-      if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
+      const target = restoreFocus?.();
+      if (target) target.focus();
+      else if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
       else document.getElementById('add-task')?.focus();
     };
   }, []);

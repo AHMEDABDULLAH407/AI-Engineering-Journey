@@ -59,6 +59,7 @@ export default function App() {
   });
   const [busy, setBusy] = useState(false);
   const locked = useRef(false);
+  const deleted = useRef(false);
   const [missed, setMissed] = useState<Page<Occurrence>>();
   const [missedError, setMissedError] = useState(false);
   const [missedOffset, setMissedOffset] = useState(0);
@@ -338,12 +339,18 @@ export default function App() {
         disabled: busy || !canWrite || !canReplay(operation, Date.now()),
         run: () => void execute(() => sendCreate(operation)),
       } : undefined}/>}
-    {deleting && <Dialog title="حذف المهمة؟" onClose={() => { if (!busy) setDeleting(undefined); }}>
+    {deleting && <Dialog title="حذف المهمة؟" onClose={() => { if (!busy) setDeleting(undefined); }}
+      restoreFocus={() => {
+        if (!deleted.current) return null;
+        deleted.current = false;
+        return document.getElementById('main-content');
+      }}>
       <p>ستُحذف مهمة <bdi>{deleting.title}</bdi>. يمكنك التراجع خلال ٣٠ ثانية.</p>
       <div className="actions"><button className="danger" disabled={!canWrite || busy} onClick={() => void execute(async () => {
-        const receipt = await api.delete(deleting.id); setUndo(receipt); setDeleting(undefined);
+        const receipt = await api.delete(deleting.id);
+        deleted.current = true;
+        setUndo(receipt); setDeleting(undefined);
         reminders.clearTask(deleting.id); refresh(); setNotice('حُذفت المهمة.');
-        requestAnimationFrame(() => document.getElementById('main-content')?.focus());
       })}>تأكيد الحذف</button><button disabled={busy} onClick={() => setDeleting(undefined)}>إلغاء</button></div>
     </Dialog>}
   </div>;

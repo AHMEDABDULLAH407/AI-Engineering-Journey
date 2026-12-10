@@ -108,7 +108,13 @@ test('failed create preserves draft and key, then edit, complete, delete and und
   await expect(page.getByText('مهمة API محدّثة', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'إكمال المهمة' }).click();
   await expect(page.getByRole('button', { name: 'مهمة مكتملة' })).toBeDisabled();
-  await page.getByRole('button', { name: 'حذف المهمة' }).click();
+  const remove = page.getByRole('button', { name: 'حذف المهمة' });
+  await remove.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('dialog', { name: 'حذف المهمة؟' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(remove).toBeFocused();
+  await page.keyboard.press('Enter');
   await page.getByRole('button', { name: 'تأكيد الحذف' }).click();
   await expect(page.getByText('مهمة API محدّثة', { exact: true })).toHaveCount(0);
   await expect(page.getByRole('main')).toBeFocused();
@@ -167,13 +173,7 @@ test('foreground polling pauses when hidden and server claim results deduplicate
   await expect.poll(() => scenario.claims).toBe(4);
 });
 
-test('six accents across both themes preserve text contrast in the touch layout', async ({ browser }) => {
-  const context = await browser.newContext({ viewport: { width: 768, height: 980 }, hasTouch: true, reducedMotion: 'reduce' });
-  const page = await context.newPage();
-  await fakeApi(page, { tasks: [{ ...task }], claims: 0, keys: [] });
-  await page.goto('/');
-  await page.getByRole('button', { name: 'الإعدادات', exact: true }).tap();
-  const contrast = (first: number[], second: number[]) => {
+function contrast(first: number[], second: number[]) {
     function luminance(color: number[]) {
       return color.slice(0, 3).reduce((total, value, index) => {
         const raw = value / 255;
@@ -182,7 +182,14 @@ test('six accents across both themes preserve text contrast in the touch layout'
     }
     const values = [luminance(first), luminance(second)].sort((a, b) => b - a);
     return (values[0] + 0.05) / (values[1] + 0.05);
-  };
+}
+
+test('six accents across both themes preserve text contrast in the touch layout', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 768, height: 980 }, hasTouch: true, reducedMotion: 'reduce' });
+  const page = await context.newPage();
+  await fakeApi(page, { tasks: [{ ...task }], claims: 0, keys: [] });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'الإعدادات', exact: true }).tap();
   for (const mode of ['فاتح', 'داكن']) {
     await page.getByRole('radio', { name: mode, exact: true }).check();
     for (const accent of ['بنفسجي', 'نيلي', 'فيروزي', 'أخضر', 'وردي', 'كهرماني']) {
@@ -211,6 +218,79 @@ test('six accents across both themes preserve text contrast in the touch layout'
   }
   await context.close();
 });
+
+for (const mode of ['light', 'dark']) {
+  test(`keyboard, RTL, reduced motion and responsive coverage across all accents in ${mode}`, async ({ page }) => {
+    const scenario: Scenario = { tasks: [{ ...task }], claims: 0, keys: [] };
+    await fakeApi(page, scenario);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.goto('/');
+    await expect(page.getByRole('heading', { name: 'لوحة التحكم' })).toBeVisible();
+    for (const accent of ['purple', 'indigo', 'teal', 'green', 'rose', 'amber']) {
+      await test.step(accent, async () => {
+        await page.evaluate(preferences => localStorage.setItem('taskflow.appearance.v1', JSON.stringify(preferences)),
+          { mode, accent, sound: false });
+        scenario.offline = true;
+        await page.reload();
+        const retry = page.getByRole('button', { name: 'إعادة المحاولة' });
+        await expect(retry).toBeVisible();
+        await expect(page.locator('.splash .brand')).toHaveCSS('animation-name', 'none');
+        scenario.offline = false;
+        await retry.click();
+
+        const html = page.locator('html');
+        await expect(html).toHaveAttribute('lang', 'ar');
+        await expect(html).toHaveAttribute('dir', 'rtl');
+        await expect(html).toHaveAttribute('data-accent', accent);
+        await expect(html).toHaveCSS('color-scheme', mode);
+        const heading = page.getByRole('heading', { name: 'لوحة التحكم' });
+        await expect(heading).toBeVisible();
+        const title = page.locator('bdi').filter({ hasText: task.title });
+        await expect(title).toHaveText(task.title);
+        await expect(title).toHaveCSS('unicode-bidi', 'isolate');
+        await expect(page.getByRole('navigation', { name: 'التنقل الرئيسي' })).toBeVisible();
+        await expect(page.getByRole('combobox', { name: 'الحالة', exact: true })).toBeVisible();
+        const panelHeading = await page.getByRole('heading', { name: 'مهامي' }).evaluate(element => {
+          const style = getComputedStyle(element);
+          const rgb = (value: string) => value.match(/\d+(?:\.\d+)?/g)?.map(Number) ?? [];
+          return { color: rgb(style.color), surface: rgb(getComputedStyle(element.closest('.panel')!).backgroundColor),
+            size: parseFloat(style.fontSize), weight: Number(style.fontWeight) };
+        });
+        expect(panelHeading.size).toBeGreaterThanOrEqual(18.67);
+        expect(panelHeading.weight).toBeGreaterThanOrEqual(700);
+        expect(contrast(panelHeading.color, panelHeading.surface)).toBeGreaterThanOrEqual(3);
+        for (const width of [320, 768, 1280]) {
+          await page.setViewportSize({ width, height: 980 });
+          expect(await html.evaluate(node => node.scrollWidth)).toBe(width);
+        }
+
+        const complete = page.getByRole('button', { name: 'إكمال المهمة' });
+        const edit = page.getByRole('button', { name: 'تعديل المهمة' });
+        await complete.focus();
+        await page.keyboard.press('Tab');
+        await expect(edit).toBeFocused();
+        const focus = await edit.evaluate(button => {
+          const style = getComputedStyle(button);
+          const panel = button.closest('.panel');
+          const rgb = (value: string) => value.match(/\d+(?:\.\d+)?/g)?.map(Number) ?? [];
+          return {
+            outline: rgb(style.outlineColor), surface: rgb(getComputedStyle(panel!).backgroundColor),
+            width: parseFloat(style.outlineWidth), style: style.outlineStyle,
+          };
+        });
+        expect(focus.style).toBe('solid');
+        expect(focus.width).toBeGreaterThanOrEqual(2);
+        expect(contrast(focus.outline, focus.surface)).toBeGreaterThanOrEqual(3);
+        await page.keyboard.press('Enter');
+        const dialog = page.getByRole('dialog', { name: 'تعديل المهمة' });
+        await expect(dialog.getByRole('textbox', { name: 'عنوان المهمة' })).toBeFocused();
+        await page.keyboard.press('Escape');
+        await expect(dialog).toHaveCount(0);
+        await expect(edit).toBeFocused();
+      });
+    }
+  });
+}
 
 test('built UI reaches isolated PostgreSQL through the actual loopback proxy', async ({ page, request }) => {
   test.skip(process.env.TASKFLOW_REAL_API !== '1', 'Requires a migrated TaskFlow test database');
