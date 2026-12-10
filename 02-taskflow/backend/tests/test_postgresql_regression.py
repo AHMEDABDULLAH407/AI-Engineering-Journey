@@ -266,3 +266,26 @@ def test_alembic_connection_failure_uses_safe_cli_output():
     assert "database_operation_failed operation=migration" in output
     assert "Traceback" not in output
     assert "Connection refused" not in output
+
+
+
+def test_historical_time_survives_unrelated_update_after_zone_rule_change(migration):
+    key = uuid4()
+    # Simulate a row that was valid under rules older than this PostgreSQL install.
+    migration.exec_driver_sql("ALTER TABLE public.tasks DISABLE TRIGGER taskflow_validate_deadline")
+    old_instant = migration.execute(text("""
+        INSERT INTO tasks (id,title,due_date,due_time,due_time_zone,due_at)
+        VALUES (:id,'synthetic older rules',DATE '2027-02-15',TIME '15:00',
+                'Asia/Riyadh',TIMESTAMPTZ '2027-02-15 11:00+00') RETURNING due_at
+    """), {"id": key}).scalar_one()
+    migration.exec_driver_sql("ALTER TABLE public.tasks ENABLE TRIGGER taskflow_validate_deadline")
+
+    for statement in (
+        "UPDATE tasks SET title='synthetic renamed' WHERE id=:id RETURNING due_at",
+        "UPDATE tasks SET due_at=due_at WHERE id=:id RETURNING due_at",
+    ):
+        assert migration.execute(text(statement), {"id": key}).scalar_one() == old_instant
+
+    with pytest.raises(IntegrityError) as error, migration.begin_nested():
+        migration.execute(text("UPDATE tasks SET due_time=TIME '15:01' WHERE id=:id"), {"id": key})
+    assert error.value.orig.sqlstate == "23514"

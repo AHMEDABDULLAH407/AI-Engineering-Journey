@@ -1,0 +1,112 @@
+name: TaskFlow Backend CI
+
+on:
+  push:
+    branches:
+      - feature/taskflow-v2
+    paths:
+      - '02-taskflow/backend/**'
+      - '.github/workflows/taskflow-backend-ci.yml'
+  pull_request:
+    paths:
+      - '02-taskflow/backend/**'
+      - '.github/workflows/taskflow-backend-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  postgres:
+    name: Ubuntu / Python 3.13 / PostgreSQL 19
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: 02-taskflow/backend
+    env:
+      TASKFLOW_DB_HOST: '127.0.0.1'
+      TASKFLOW_DB_PORT: '15432'
+      TASKFLOW_MIGRATION_TARGET: test
+      TASKFLOW_RUN_POSTGRES_TESTS: '1'
+
+    services:
+      postgres:
+        image: postgres:19.0-bookworm
+        env:
+          POSTGRES_USER: ci_bootstrap
+          # Disposable service initialization only. Tests use separate generated credentials.
+          POSTGRES_PASSWORD: ci-bootstrap-container-only
+        ports:
+          - '127.0.0.1:15432:5432'
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U ci_bootstrap -d template1"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 15
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Python 3.13
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+
+      - name: Provision isolated test logins and database
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          umask 077
+          export MIGRATOR_PASSWORD="$(openssl rand -hex 24)"
+          export RUNTIME_PASSWORD="$(openssl rand -hex 24)"
+          echo "::add-mask::$MIGRATOR_PASSWORD"
+          echo "::add-mask::$RUNTIME_PASSWORD"
+
+          docker exec --interactive -e MIGRATOR_PASSWORD -e RUNTIME_PASSWORD "$PG_CONTAINER" \
+            psql -X -U ci_bootstrap -d template1 --set=ON_ERROR_STOP=1 <<'SQL'
+          \getenv migration_password MIGRATOR_PASSWORD
+          \getenv runtime_password RUNTIME_PASSWORD
+          CREATE ROLE taskflow_test_migrator LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD :'migration_password';
+          CREATE ROLE taskflow_test_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD :'runtime_password';
+          CREATE DATABASE taskflow_test OWNER taskflow_test_migrator;
+          REVOKE ALL ON DATABASE taskflow_test FROM PUBLIC;
+          GRANT CONNECT ON DATABASE taskflow_test TO taskflow_test_app;
+          SQL
+
+          passfile="$RUNNER_TEMP/taskflow-ci.pgpass"
+          printf '127.0.0.1:%s:taskflow_test:taskflow_test_migrator:%s\n' "$TASKFLOW_DB_PORT" "$MIGRATOR_PASSWORD" > "$passfile"
+          printf '127.0.0.1:%s:taskflow_test:taskflow_test_app:%s\n' "$TASKFLOW_DB_PORT" "$RUNTIME_PASSWORD" >> "$passfile"
+          printf 'PGPASSFILE=%s\n' "$passfile" >> "$GITHUB_ENV"
+
+      - name: Install locked dependencies
+        run: |
+          python -m pip install pip==26.2.1
+          python -m pip install --only-binary=:all: -r requirements.lock
+          python -m pip install --no-deps .
+          python -m pip check
+
+      - name: Apply migrations and check schema
+        run: |
+          python -B -m alembic upgrade head
+          python -B -m alembic current
+          python -B -m alembic check
+
+      - name: Run HTTP and PostgreSQL test suites
+        run: |
+          python -B -m pytest -q --junitxml="$RUNNER_TEMP/taskflow-tests.xml"
+          python - "$RUNNER_TEMP/taskflow-tests.xml" <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+
+          tests = list(ET.parse(sys.argv[1]).iter("testcase"))
+          if len(tests) < 84 or any(case.find("skipped") is not None for case in tests):
+              raise SystemExit("TaskFlow CI requires at least 84 executed tests and no skips")
+          print(f"Verified {len(tests)} executed tests without skips.")
+          PY
+
+      - name: Remove disposable connection file
+        if: always()
+        run: rm -f -- "$RUNNER_TEMP/taskflow-ci.pgpass"
