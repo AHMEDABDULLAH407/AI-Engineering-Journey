@@ -60,3 +60,38 @@ The optimized system-font build also ran another 20 samples per action and theme
 Two Chrome renderers ran five real-time minutes concurrently. The active renderer made 19 reminder poll requests after startup and added 178 ms of renderer task time. Its collected heap settled from 2.53 MB at the start to 2.76 MB and stayed level over the last three samples. Headless Chrome kept reporting the background test page as visible, so its hidden state was simulated. That renderer made zero reminder poll requests, added 88 ms of task time, and kept its heap around 2.54 MB. Browser routing blocked non-loopback requests and neither window attempted one. Physical battery measurements and verification with a genuinely backgrounded browser remain open.
 
 `--resources-only` reproduces the resource sample. `--actions-only` repeats the interaction samples without repeating cold startup.
+
+## Reference-run handoff
+
+Closure host inspection reported Windows 11 26H2 x64, build 26300.9974, Intel Core i7-8565U, eight logical processors, and 8,471,760,896 bytes of OS-visible memory. Windows reported AC power offline during closure. The earlier measurements have no recorded AC status. Chrome 158.0.8127.108 and PostgreSQL 19.0 were available. The approved four-logical-processor reference environment was unavailable. DevTools throttling controls renderer execution while the host retains eight logical processors. The existing measurements remain preliminary and predate the closure focus fix.
+
+Existing raw local artifacts are in `02-taskflow/frontend/.npm-cache/`. They are excluded from Git.
+
+| Evidence | Raw file |
+| --- | --- |
+| Baseline full runs | `phase4-unthrottled.json`, `phase4-throttled.json` |
+| Optimized system and Cairo startup | `phase4-optimized-system.json`, `phase4-optimized-cairo.json` |
+| Optimized actions | `phase4-optimized-actions.json` |
+| Sustained resource observations | `phase4-resources.json` |
+| Visual font comparison | `phase4-font-proof.png` |
+
+On the approved machine, record OS build, processor count, installed and visible RAM, AC status, Chromium version, Git SHA and the PostgreSQL version. Verify the API and built UI listen on loopback and use the empty migrated `taskflow_test` database. Run `npm ci`, `npm run build` and `npm start` in the frontend. Set `TASKFLOW_API_TARGET=test` for the supported FastAPI launcher and the measurement shell.
+
+From the backend directory, run the following in the isolated test environment before each candidate pass.
+
+```powershell
+.\.venv\Scripts\python.exe -B -c "import runpy; runpy.run_path('tests/performance_fixture.py', run_name='__main__')" seed
+```
+
+From the frontend directory, set `TASKFLOW_BROWSER_EXECUTABLE` to stable Chromium and run each pass with a separate output path.
+
+```powershell
+New-Item -ItemType Directory -Force .npm-cache | Out-Null
+node tests/performance.ts .npm-cache/reference-unthrottled.json
+node tests/performance.ts .npm-cache/reference-throttled.json --throttle
+node tests/performance.ts .npm-cache/reference-resource.json --resources-only
+```
+
+Between passes, run the fixture script with `cleanup --claims <absolute-path-to-the-run.json.claims.json>`, then reseed. The harness supplies 20 samples per action and per theme. Recheck the raw JSON for complete sample counts, encoded bytes and agreed throttles. Supplement the harness with Chromium Performance traces or Event Timing for actual visible feedback, a separate cold-backend run, slow and failed API cases, and five minutes on a genuinely hidden tab with poll counts. Record physical Android/iOS smoke and battery observations separately. For a Cairo candidate, use the verified Arabic and Latin WOFF2 subsets in a separate local build and repeat the same protocol. If Cairo misses any release budget, retain the measured system-font fallback.
+
+The reference performance gate remains open. The eligible-frame timing proxy and simulated hidden state support preliminary comparisons. They leave visible-feedback timing and genuine background scheduling to be verified.

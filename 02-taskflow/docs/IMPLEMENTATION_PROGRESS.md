@@ -28,3 +28,9 @@
 - Five-minute Chromium sample: 19 active reminder polls and zero during the simulated hidden interval. A real API restart preserved the task and original replay. The statistics API safely returned 503 when PostgreSQL was unreachable.
 - Optimized interaction feedback p75 was at most 92 ms across all six measured actions and both themes, with 20 samples for each action and theme.
 - Phase 4 decision is CHANGES REQUIRED. The reports record passing implementation checks and the preliminary performance measurements. The approved reference profile, physical browser and screen-reader gates remain open. Phase 5 has not started.
+
+### Phase 4 evidence closure
+
+- b5305af fixes the reproduced intermittent delete-focus race and extends browser assertions to all twelve accent/theme pairs. Windows Edge and Chrome and Ubuntu Chromium, Firefox and WebKit each passed all ten cases. Both hosts passed the 98 backend tests. The four frontend unit tests, build, type check and Ubuntu audits passed. [Closure CI](https://github.com/AHMEDABDULLAH407/AI-Engineering-Journey/actions/runs/48548351751)
+- Repeated test-only backup/restore, API restart, original idempotency replay and redacted database outage response passed. The test fixtures were cleaned.
+- CHANGES REQUIRED remains the decision. The reference host and physical browser matrix are unavailable, and NVDA speech, genuine background resource behavior and the approved reference measurements remain open. The reports now contain manual checklists and exact artifact paths. Phase 5 remains gated.
