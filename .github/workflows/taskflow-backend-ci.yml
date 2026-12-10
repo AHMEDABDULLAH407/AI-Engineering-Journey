@@ -74,6 +74,9 @@ jobs:
           CREATE DATABASE taskflow_test OWNER taskflow_test_migrator;
           REVOKE ALL ON DATABASE taskflow_test FROM PUBLIC;
           GRANT CONNECT ON DATABASE taskflow_test TO taskflow_test_app;
+          -- Isolated stand-in for the database that the test role must not access.
+          CREATE DATABASE taskflow WITH ALLOW_CONNECTIONS false;
+          REVOKE ALL ON DATABASE taskflow FROM PUBLIC;
           SQL
 
           passfile="$RUNNER_TEMP/taskflow-ci.pgpass"
