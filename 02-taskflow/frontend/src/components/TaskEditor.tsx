@@ -1,16 +1,12 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { ApiError } from '../services/api.ts';
-import { offsets, zones } from '../services/dates.ts';
+import { offsets, supportedZones } from '../services/dates.ts';
 import type { Priority, Task, TaskInput } from '../types.ts';
+import { priorities } from '../types.ts';
 import { Dialog } from './Dialog.tsx';
 
-export const priorities = { low: 'منخفضة', medium: 'متوسطة', high: 'عالية' };
-export function ZoneOptions() {
-  return <datalist id="zones">{zones.map(zone => <option key={zone} value={zone}/>)}</datalist>;
-}
-
-export function TaskEditor({ task, zone, close, save, disabled, reconnect, retry }: {
+export default function TaskEditor({ task, zone, close, save, disabled, reconnect, retry }: {
   task?: Task; zone: string; close: () => void; save: (payload: TaskInput) => Promise<void>; disabled: boolean;
   reconnect?: () => void; retry?: { run: () => void; disabled: boolean };
 }) {
@@ -30,6 +26,7 @@ export function TaskEditor({ task, zone, close, save, disabled, reconnect, retry
   const [reminderOffset, setReminderOffset] = useState(existing?.mode === 'explicit' ? existing.utc_offset ?? '' : '');
   const [error, setError] = useState<ApiError>();
   const [busy, setBusy] = useState(false);
+  const [zones] = useState(supportedZones);
   const fields = error?.fields ?? {};
   const relativeValues = [[0, 'عند الموعد'], [5, 'قبل ٥ دقائق'], [15, 'قبل ١٥ دقيقة'], [30, 'قبل ٣٠ دقيقة'],
     [60, 'قبل ساعة'], [1440, 'قبل يوم']] as const;
@@ -59,6 +56,7 @@ export function TaskEditor({ task, zone, close, save, disabled, reconnect, retry
 
   return <Dialog title={task ? 'تعديل المهمة' : 'إضافة مهمة'} onClose={() => { if (!busy) close(); }}>
     <form className="stack" onSubmit={submit}>
+      <datalist id="editor-zones">{zones.map(zone => <option key={zone} value={zone}/>)}</datalist>
       <label>عنوان المهمة<input {...attrs('title', '/body/title')} value={title} onChange={e => setTitle(e.target.value)} required maxLength={200} data-initial-focus dir="auto"/>
         {feedback('title', '/body/title')}</label>
       <div className="form-grid">
@@ -75,7 +73,7 @@ export function TaskEditor({ task, zone, close, save, disabled, reconnect, retry
       {precision === 'time' && <div className="form-grid">
         <label>وقت المهمة<input type="time" {...attrs('due-time', '/body/due_time')} value={time}
           onChange={e => { setTime(e.target.value); setOffset(''); }} required/>{feedback('due-time', '/body/due_time')}</label>
-        <label>المنطقة الزمنية<input list="zones" dir="ltr" {...attrs('due-zone', '/body/due_time_zone')} value={dueZone}
+        <label>المنطقة الزمنية<input list="editor-zones" dir="ltr" {...attrs('due-zone', '/body/due_time_zone')} value={dueZone}
           onChange={e => { setDueZone(e.target.value); setOffset(''); }} required/>{feedback('due-zone', '/body/due_time_zone')}</label>
         {(fields['/body/due_utc_offset'] || offset) && <label>فرق التوقيت
           <select dir="ltr" {...attrs('due-offset', '/body/due_utc_offset')} value={offset} onChange={e => setOffset(e.target.value)}>
@@ -93,7 +91,7 @@ export function TaskEditor({ task, zone, close, save, disabled, reconnect, retry
           onChange={e => { setReminderDay(e.target.value); setReminderOffset(''); }} required/>{feedback('reminder-date', '/body/reminder/date')}</label>
         <label>وقت التذكير<input type="time" {...attrs('reminder-time', '/body/reminder/time')} value={reminderTime}
           onChange={e => { setReminderTime(e.target.value); setReminderOffset(''); }} required/>{feedback('reminder-time', '/body/reminder/time')}</label>
-        <label>منطقة التذكير<input dir="ltr" list="zones" {...attrs('reminder-zone', '/body/reminder/time_zone')} value={reminderZone}
+        <label>منطقة التذكير<input dir="ltr" list="editor-zones" {...attrs('reminder-zone', '/body/reminder/time_zone')} value={reminderZone}
           onChange={e => { setReminderZone(e.target.value); setReminderOffset(''); }} required/>{feedback('reminder-zone', '/body/reminder/time_zone')}</label>
         {(fields['/body/reminder/utc_offset'] || reminderOffset) && <label>فرق توقيت التذكير
           <select dir="ltr" {...attrs('reminder-offset', '/body/reminder/utc_offset')} value={reminderOffset} onChange={e => setReminderOffset(e.target.value)}>

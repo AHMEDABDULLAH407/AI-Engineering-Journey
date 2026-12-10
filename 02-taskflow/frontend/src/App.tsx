@@ -1,11 +1,12 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Brand, Icon } from './components/Icon.tsx';
 import { Dialog } from './components/Dialog.tsx';
-import { priorities, TaskEditor, ZoneOptions } from './components/TaskEditor.tsx';
+import TaskEditor from './components/TaskEditor.tsx';
+import { priorities } from './types.ts';
 import { accents, modes, useAppearance } from './hooks/useAppearance.ts';
 import { useReminders } from './hooks/useReminders.ts';
 import { api, ApiError } from './services/api.ts';
-import { dateFormat, recordedDate } from './services/dates.ts';
+import { dateFormat, recordedDate, supportedZones } from './services/dates.ts';
 import { canReplay, createStorageKey, loadOperation, startOperation } from './services/operations.ts';
 import type { Filters, Occurrence, Page, Stats, Task, TaskInput, Undo } from './types.ts';
 
@@ -210,7 +211,6 @@ export default function App() {
         <button className="icon-button appearance-button" aria-label="إعدادات المظهر" onClick={() => go('settings')}><Icon name="sun"/></button>
       </header>
       <main className="main" id="main-content" tabIndex={-1}>
-        <ZoneOptions/>
         {readState === 'error' && <div className="banner" role="alert">
           <p>{readError}</p><button onClick={refresh}>إعادة الاتصال</button>
         </div>}
@@ -251,7 +251,7 @@ export default function App() {
             <div className="filters">
               <label className="search">البحث <span><Icon name="search"/><input type="search" aria-label="البحث في المهام"
                 placeholder="ابحث بعنوان المهمة" value={filters.q ?? ''} maxLength={200} onChange={e => updateFilters({ q: e.target.value })}/></span></label>
-              <label>الحالة<select value={filters.status ?? ''} onChange={e => updateFilters({ status: e.target.value })}>
+              <label>الحالة<select aria-label="الحالة" value={filters.status ?? ''} onChange={e => updateFilters({ status: e.target.value })}>
                 <option value="">جميع الحالات</option><option value="pending">قيد الانتظار</option><option value="completed">مكتملة</option></select></label>
               <label>الأولوية<select value={filters.priority ?? ''} onChange={e => updateFilters({ priority: e.target.value })}>
                 <option value="">جميع الأولويات</option>{Object.entries(priorities).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
@@ -315,6 +315,7 @@ export default function App() {
             const saved = await api.setZone(draftZone); setZone(saved.display_time_zone); refresh(); setNotice('حُفظت منطقة العرض.');
           }); }}>
             <h2>المواعيد</h2><label>المنطقة الزمنية للعرض<input dir="ltr" list="zones" value={draftZone} required onChange={e => setDraftZone(e.target.value)}/></label>
+            <datalist id="zones">{supportedZones().map(item => <option key={item} value={item}/>)}</datalist>
             <button className="primary" disabled={!canWrite || busy}>حفظ منطقة العرض</button>
           </form>
           <div className="panel stack"><h2>التنبيهات</h2><label className="choice"><input type="checkbox" checked={appearance.sound} onChange={e => {
@@ -342,6 +343,7 @@ export default function App() {
       <div className="actions"><button className="danger" disabled={!canWrite || busy} onClick={() => void execute(async () => {
         const receipt = await api.delete(deleting.id); setUndo(receipt); setDeleting(undefined);
         reminders.clearTask(deleting.id); refresh(); setNotice('حُذفت المهمة.');
+        requestAnimationFrame(() => document.getElementById('main-content')?.focus());
       })}>تأكيد الحذف</button><button disabled={busy} onClick={() => setDeleting(undefined)}>إلغاء</button></div>
     </Dialog>}
   </div>;

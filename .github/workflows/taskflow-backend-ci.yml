@@ -113,8 +113,8 @@ jobs:
           import xml.etree.ElementTree as ET
 
           tests = list(ET.parse(sys.argv[1]).iter("testcase"))
-          if len(tests) < 96 or any(case.find("skipped") is not None for case in tests):
-              raise SystemExit("TaskFlow CI requires at least 96 executed tests and no skips")
+          if len(tests) < 98 or any(case.find("skipped") is not None for case in tests):
+              raise SystemExit("TaskFlow CI requires at least 98 executed tests and no skips")
           print(f"Verified {len(tests)} executed tests without skips.")
           PY
 

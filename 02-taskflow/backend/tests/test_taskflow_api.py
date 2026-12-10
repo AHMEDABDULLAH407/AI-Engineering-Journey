@@ -158,6 +158,46 @@ async def test_reminder_claim_replay_snooze_and_cancellation(api):
                               {"id": UUID(a.json()["id"])}) == "cancelled"
 
 
+async def test_completed_task_cannot_keep_relative_reminder_without_timed_deadline(api):
+    client, create, _, _ = api
+    future = datetime.now(UTC) + timedelta(days=2)
+    created = await create({
+        "title": "synthetic completed relative reminder", "due_date": future.date().isoformat(),
+        "due_time": future.strftime("%H:%M"), "due_time_zone": "UTC",
+        "reminder": {"mode": "relative", "offset_minutes": 15},
+    })
+    assert created.status_code == 201
+    path = created.headers["location"]
+    completed = await client.put(path + "/completion")
+    assert completed.status_code == 200
+    rejected = await client.patch(path, json={"due_date": None})
+    assert rejected.status_code == 422
+    assert rejected.json()["details"][0]["path"] == "/body/reminder"
+    assert (await client.get(path)).json() == completed.json()
+    cleared = await client.patch(path, json={"due_date": None, "reminder": None})
+    assert cleared.status_code == 200
+    assert cleared.json()["completed"] and cleared.json()["due_date"] is None
+
+
+async def test_expired_undo_does_not_resurrect_task_even_before_cleanup(api):
+    client, create, _, engine = api
+    created = await create({"title": "synthetic expired undo"})
+    assert created.status_code == 201
+    path = created.headers["location"]
+    removed = await client.delete(path)
+    assert removed.status_code == 204
+    with transaction(engine) as session:
+        session.execute(text("""
+            UPDATE tasks SET deleted_at=statement_timestamp()-INTERVAL '31 seconds',
+                             undo_expires_at=statement_timestamp()-INTERVAL '1 second'
+            WHERE id=:id
+        """), {"id": UUID(created.json()["id"])})
+    restore = await client.put(path + "/restoration", json={"deletion_id": removed.headers["undo-token"]})
+    assert restore.status_code == 409
+    assert restore.json()["code"] == "undo_unavailable"
+    assert (await client.get(path)).status_code == 404
+
+
 async def test_restore_rearms_future_reminder_and_claim_marks_missed(api):
     client, create, claim, engine = api
     future = datetime.now(UTC) + timedelta(days=2)

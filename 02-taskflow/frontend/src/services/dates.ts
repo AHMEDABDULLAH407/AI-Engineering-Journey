@@ -16,7 +16,10 @@ export function monthWindow(date: Date) {
   return { first, last, from: first.toISOString().slice(0, 10), to: last.toISOString().slice(0, 10) };
 }
 
-export const zones = [...new Set(['Asia/Riyadh', 'UTC', ...(Intl.supportedValuesOf?.('timeZone') ?? [])])];
+let zoneOptions: readonly string[] | undefined;
+export function supportedZones() {
+  return zoneOptions ??= [...new Set(['Asia/Riyadh', 'UTC', ...(Intl.supportedValuesOf?.('timeZone') ?? [])])];
+}
 export function offsets(day: string, clock: string, zone: string): string[] {
   const wall = Date.parse(day + 'T' + clock + ':00Z');
   if (!Number.isFinite(wall)) return [];

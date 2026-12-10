@@ -111,6 +111,7 @@ test('failed create preserves draft and key, then edit, complete, delete and und
   await page.getByRole('button', { name: 'حذف المهمة' }).click();
   await page.getByRole('button', { name: 'تأكيد الحذف' }).click();
   await expect(page.getByText('مهمة API محدّثة', { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('main')).toBeFocused();
   await page.getByRole('button', { name: 'تراجع', exact: true }).click();
   await expect(page.getByText('مهمة API محدّثة', { exact: true })).toBeVisible();
 });
@@ -192,16 +193,30 @@ test('six accents across both themes preserve text contrast in the touch layout'
         return [color(style.color), color(style.backgroundColor)];
       });
       expect(contrast(colors[0], colors[1])).toBeGreaterThanOrEqual(4.5);
+      const control = await page.getByLabel('المنطقة الزمنية للعرض', { exact: true }).evaluate(input => {
+        const style = getComputedStyle(input);
+        const color = (value: string) => value.match(/\d+(?:\.\d+)?/g)?.map(Number) ?? [];
+        return [color(style.color), color(style.backgroundColor), color(style.borderTopColor)];
+      });
+      expect(contrast(control[0], control[1])).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(control[2], control[1])).toBeGreaterThanOrEqual(3);
     }
   }
   await page.emulateMedia({ colorScheme: 'dark' });
   await page.getByRole('radio', { name: 'حسب الجهاز' }).check();
   await expect.poll(() => page.locator('html').evaluate(html => getComputedStyle(html).colorScheme)).toBe('dark');
+  for (const width of [320, 768, 1280]) {
+    await page.setViewportSize({ width, height: 980 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+  }
   await context.close();
 });
 
 test('built UI reaches isolated PostgreSQL through the actual loopback proxy', async ({ page, request }) => {
   test.skip(process.env.TASKFLOW_REAL_API !== '1', 'Requires a migrated TaskFlow test database');
+  // This smoke test uses real API reads and rejected writes. Claiming is
+  // covered separately by the PostgreSQL suite.
+  await page.route('**/api/v1/reminders/claim', route => route.fulfill({ json: { items: [] } }));
   const external: string[] = [];
   page.on('request', outgoing => {
     if (!outgoing.url().startsWith('http://127.0.0.1:5173/')) external.push(outgoing.url());
@@ -278,4 +293,34 @@ test('timed scheduling offers DST disambiguation without losing the draft', asyn
   await page.getByRole('button', { name: 'حفظ المهمة' }).click();
   await expect(page.getByText('اختبار الموعد الملتبس', { exact: true })).toBeVisible();
   await expect(page.getByText('Internal details must never be shown')).toHaveCount(0);
+});
+
+test('lost response after commit replays across reload and user-entered markup remains text', async ({ page }) => {
+  const scenario: Scenario = { tasks: [], claims: 0, keys: [] };
+  const title = 'مهمة <img src=x onerror=alert(1)>';
+  await fakeApi(page, scenario);
+  await page.route('**/api/v1/tasks', async route => {
+    const request = route.request();
+    if (request.method() !== 'POST') return route.fallback();
+    scenario.keys.push(request.headers()['idempotency-key']);
+    if (scenario.keys.length === 1) {
+      scenario.tasks = [{ ...task, ...request.postDataJSON() }];
+      return route.abort();
+    }
+    expect(scenario.keys[1]).toBe(scenario.keys[0]);
+    expect(request.postDataJSON().title).toBe(title);
+    return route.fulfill({ status: 201, json: scenario.tasks[0] });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'إضافة مهمة' }).click();
+  await page.getByLabel('عنوان المهمة').fill(title);
+  await page.getByRole('button', { name: 'حفظ المهمة' }).click();
+  await expect(page.getByRole('dialog').getByText(/تعذّر الاتصال/)).toBeVisible();
+  await page.reload();
+  await expect(page.getByText('طلب إنشاء قيد التحقق')).toBeVisible();
+  await page.getByRole('button', { name: 'إعادة محاولة الطلب نفسه' }).click();
+  await expect(page.getByText('طلب إنشاء قيد التحقق')).toHaveCount(0);
+  await expect(page.locator('bdi').filter({ hasText: title })).toHaveCount(1);
+  await expect(page.locator('img[src="x"]')).toHaveCount(0);
+  expect(scenario.keys).toHaveLength(2);
 });

@@ -13,6 +13,18 @@ npm run dev
 
 Open `http://127.0.0.1:5173`. Use that exact origin. The development and preview servers bind to loopback, enforce the expected Host and proxy `/api` to the backend while preserving Origin and stripping forwarded headers. Upstream failures produce a fixed diagnostic code without request data. Reload manually after source changes because the development WebSocket is disabled. The built-in preview is for local checking. A release host needs the same reviewed loopback and proxy policy.
 
+## Run the production build locally
+
+Start the backend first using its supported loopback launcher. Build the frontend, then run the production loopback server.
+
+```sh
+npm ci
+npm run build
+npm start
+```
+
+Open `http://127.0.0.1:5173`. The production process uses Node's standard library and serves only the built HTML, JavaScript, CSS, and optional local fonts. It enforces the same proxy rules, sends a same-origin content security policy, and serves gzip-encoded static resources when accepted.
+
 ## Verify
 
 ```sh
@@ -23,7 +35,7 @@ npx playwright install chromium
 npm run test:browser
 ```
 
-The browser suite uses the built local app and controlled API fixtures. To use an installed Chromium-family browser, set `TASKFLOW_BROWSER_EXECUTABLE` to its executable. For real API verification, start the backend with `TASKFLOW_API_TARGET=test` against the migrated `taskflow_test` database and its limited runtime role. Set `TASKFLOW_REAL_API=1` in the test shell and run `npm run test:browser`. Playwright starts and stops the preview server.
+The browser suite uses the built local app and controlled API fixtures. To use an installed Chromium-family browser, set `TASKFLOW_BROWSER_EXECUTABLE` to its executable. Select a Playwright engine with `TASKFLOW_BROWSER_ENGINE=chromium`, `firefox`, or `webkit`. For real API verification, start the backend with `TASKFLOW_API_TARGET=test` against the migrated `taskflow_test` database and its limited runtime role. Set `TASKFLOW_REAL_API=1` in the test shell and run `npm run test:browser`. Playwright starts and stops the production server.
 
 ## Browser behavior
 

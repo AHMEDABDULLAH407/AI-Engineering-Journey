@@ -1,4 +1,5 @@
 export type Priority = 'low' | 'medium' | 'high';
+export const priorities = { low: 'منخفضة', medium: 'متوسطة', high: 'عالية' };
 export type ReminderConfig = { mode: 'relative'; offset_minutes: number } |
   { mode: 'explicit'; date: string; time: string; time_zone: string; utc_offset?: string };
 export type TaskInput = {

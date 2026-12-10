@@ -205,6 +205,10 @@ def edit_task(session, task_id, fields):
     if replacement is not None:
         replacement = {name: replacement.get(name) for name in REMINDER_FIELDS}
     changed_config = "reminder" in fields and replacement != current
+    effective_config = replacement if changed_config else current
+    if (deadline_changed or changed_config) and task.due_at is None and effective_config is not None:
+        if effective_config["mode"] == "relative":
+            invalid("/body/reminder", "invalid_value")
     if changed_config or (deadline_changed and config is not None and config.mode == "relative" and task.completed_at is None):
         config = set_schedule(session, task, config, replacement if changed_config else current, wall_clock(session))
         changed = True
