@@ -1,11 +1,14 @@
 import { chromium, type Locator, type Page } from '@playwright/test';
 import { writeFile } from 'node:fs/promises';
+import { setTimeout as wait } from 'node:timers/promises';
 
 const base = 'http://127.0.0.1:5173';
 const prefix = '[TF4BENCH] ';
 const count = 20;
 const flags = process.argv.slice(2);
 const throttled = flags.includes('--throttle');
+const resourcesOnly = flags.includes('--resources-only');
+const actionsOnly = flags.includes('--actions-only');
 const log = flags.find(flag => !flag.startsWith('--')) ?? '.npm-cache/phase4-performance.json';
 const claims = new Set<string>();
 
@@ -44,8 +47,8 @@ async function action(page: Page, target: Locator, execute: () => Promise<void>,
   }, end);
 }
 
-async function pageFor(mode: string) {
-  const context = await browser.newContext({ colorScheme: mode === 'dark' ? 'dark' : 'light' });
+async function pageFor(mode: string, target = browser) {
+  const context = await target.newContext({ colorScheme: mode === 'dark' ? 'dark' : 'light' });
   const page = await context.newPage();
   page.on('request', request => {
     if (request.url() === base + '/api/v1/reminders/claim' && request.method() === 'POST') {
@@ -75,6 +78,12 @@ async function pageFor(mode: string) {
 }
 
 if (process.env.TASKFLOW_API_TARGET !== 'test') throw new Error('Benchmark requires an isolated API process');
+const seed = await fetch(base + '/api/v1/tasks?limit=1');
+if (!seed.ok) throw new Error('Isolated test service unavailable');
+const fixture = await seed.json();
+if (fixture.total !== 500 || fixture.items[0]?.title !== prefix + 'مهمة TaskFlow 000') {
+  throw new Error('Unexpected test service fixture');
+}
 const browser = await chromium.launch({
   executablePath: process.env.TASKFLOW_BROWSER_EXECUTABLE || undefined,
 });
@@ -82,8 +91,53 @@ const result: Record<string, unknown> = { browser: browser.version(), throttled 
 function checkpoint() {
   return writeFile(log, JSON.stringify(result, null, 2) + '\n');
 }
+async function observeResources(hidden: boolean, target = browser) {
+  const { context, page, cdp } = await pageFor('light', target);
+  try {
+    let polls = 0;
+    let blocked = 0;
+    await context.route(url => url.origin !== base, route => { blocked++; return route.abort(); });
+    page.on('request', request => { if (request.url() === base + '/api/v1/reminders/claim') polls++; });
+    await page.goto(base);
+    await page.getByRole('button', { name: 'إضافة مهمة' }).waitFor();
+    let visibility = await page.evaluate(() => document.visibilityState);
+    let simulated = false;
+    if (hidden) {
+      const foreground = await context.newPage();
+      await foreground.bringToFront();
+      visibility = await page.evaluate(() => document.visibilityState);
+      if (visibility !== 'hidden') {
+        simulated = true;
+        await page.evaluate(() => {
+          Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+          document.dispatchEvent(new Event('visibilitychange'));
+        });
+      }
+    }
+    const observations = [];
+    const startPolls = polls;
+    for (let minute = 0; minute <= 5; minute++) {
+      if (minute) await wait(60000);
+      await cdp.send('HeapProfiler.collectGarbage');
+      const { metrics } = await cdp.send('Performance.getMetrics');
+      observations.push({ minute, polls: polls - startPolls, blocked, ...Object.fromEntries(metrics.filter(item =>
+        ['JSHeapUsedSize', 'TaskDuration', 'ScriptDuration'].includes(item.name)
+      ).map(item => [item.name, item.value])) });
+    }
+    return { initialVisibility: visibility, simulated, observations };
+  } finally { await context.close(); }
+}
 try {
-  for (const mode of ['light', 'dark']) {
+  if (resourcesOnly) {
+    const secondBrowser = await chromium.launch({
+      executablePath: process.env.TASKFLOW_BROWSER_EXECUTABLE || undefined,
+    });
+    try {
+      result.resources = await Promise.all([observeResources(false), observeResources(true, secondBrowser)]);
+      await checkpoint();
+    } finally { await secondBrowser.close(); }
+  }
+  for (const mode of resourcesOnly || actionsOnly ? [] : ['light', 'dark']) {
     const samples = [];
     for (let index = 0; index < count; index++) {
       const { context, page } = await pageFor(mode);
@@ -123,7 +177,7 @@ try {
     await checkpoint();
   }
 
-  for (const mode of flags.includes('--startup-only') ? [] : ['light', 'dark']) {
+  for (const mode of resourcesOnly || flags.includes('--startup-only') ? [] : ['light', 'dark']) {
     const { context, page, cdp } = await pageFor(mode);
     const actions: Record<string, { feedback: number; settled: number }[]> = {};
     async function sample(name: string, target: Locator, done: () => Promise<unknown>, click = () => target.click()) {
